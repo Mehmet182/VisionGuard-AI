@@ -1,0 +1,18 @@
+# Python önbellek dosyaları
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Sanal ortam (Eğer venv kullanıyorsan)
+venv/
+env/
+.env
+
+# İşletim sistemi kalıntıları
+.DS_Store
+Thumbs.db
+
+# YOLO'nun oluşturabileceği geçici çalışma dosyaları
+runs/
+model/
