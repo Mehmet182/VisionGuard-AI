@@ -7,6 +7,7 @@ from detection.model import load_yolo_model, process_frame
 from schemas.validation import TespitVerisi
 from connection.connection_rabbitmq import get_rabbitmq_channel, QUEUE_NAME
 import pika
+from connection.connection_redis import get_redis_client
 
 
 st.title("YOLOv26 + PostgreSQL Modüler Takip Sistemi")
@@ -46,17 +47,24 @@ elif source == "Video Yükle":
 
 # 4. Ana Görüntü ve Veritabanı Döngüsü
 if is_running and cap is not None:
-    last_saved = {}
-    st.success("Sistem modüler yapıda çalışıyor. Takip başladı...")
-
+    # 1. Bağlantıları al
     connection, channel = get_rabbitmq_channel()
+    redis_client = get_redis_client()
 
+    # 2. Bağlantı Kontrolleri (Hatalar düzeltildi ve mesajlar birleştirildi)
     if channel is None:
         st.error("RabbitMQ'ya bağlanılamadı! Lütfen Docker'ı kontrol edin.")
         is_running = False
-    else:
-        st.success("Sistem hazır. RabbitMQ'ya bağlanıldı, takip başladı...")
 
+    if redis_client is None:
+        st.error("Redis'e bağlanılamadı! Lütfen Docker'ı kontrol edin.")
+        is_running = False
+
+        # İki bağlantıdan biri bile koptuysa döngüye girmemesi için son kontrol
+    if is_running:
+        st.success("Sistem hazır. RabbitMQ ve Redis devrede, takip başladı...")
+
+    # 3. Ana Döngü
     while is_running:
         success, frame = cap.read()
         if not success:
@@ -65,18 +73,18 @@ if is_running and cap is not None:
         annotated_frame, detected_this_frame = process_frame(model, frame)
         su_an = datetime.now()
 
-        # Tespit edilen nesneleri veritabanı modülüne gönderiyoruz
         for nesne in detected_this_frame:
-            son_kayit = last_saved.get(nesne)
-
-            if son_kayit is None or (su_an - son_kayit).total_seconds() >= cooldown_seconds:
-                # 1. Pydantic modelini oluştur ve veriyi doğrula
+            # SADECE REDİS MANTIĞI: last_saved tamamen çöpe atıldı!
+            # Eğer bu nesne Redis'te yoksa (yani süresi dolmuşsa veya ilk kez görülüyorsa)
+            if not redis_client.exists(nesne):
+                # Doğrula ve JSON'a çevir
                 dogrulanmis_veri = TespitVerisi(
                     nesne_adi=nesne,
                     tespit_zamani=su_an
                 )
                 mesaj_json = dogrulanmis_veri.model_dump_json()
 
+                # RabbitMQ'ya gönder
                 channel.basic_publish(
                     exchange='',
                     routing_key=QUEUE_NAME,
@@ -84,12 +92,17 @@ if is_running and cap is not None:
                     properties=pika.BasicProperties(delivery_mode=2)
                 )
 
-                last_saved[nesne] = su_an
+                # Redis'e süreli (cooldown_seconds kadar) kayıt at
+                redis_client.setex(nesne, cooldown_seconds, "1")
 
         # Görüntüyü ekrana bas
         rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
         frame_window.image(rgb_frame, channels="RGB")
 
+    # 4. Temizlik (RabbitMQ bağlantısı da güvenle kapatıldı)
     cap.release()
+    if connection and connection.is_open:
+        connection.close()
+
 else:
     st.info("Lütfen sol menüden bir kaynak seçip başlatın.")

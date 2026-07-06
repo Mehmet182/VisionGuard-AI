@@ -1,1 +1,1 @@
-pip install ultralytics opencv-python numpy straemlit psycopg2-binary tempfile pika
+pip install ultralytics opencv-python numpy straemlit psycopg2-binary tempfile pika redis
