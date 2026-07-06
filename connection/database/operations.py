@@ -1,5 +1,5 @@
 import streamlit as st
-from database.connection import get_connection
+from connection.database.connection import get_connection
 from schemas.validation import TespitVerisi
 
 def init_db():

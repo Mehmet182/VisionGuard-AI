@@ -2,9 +2,10 @@ import cv2
 import streamlit as st
 import tempfile
 from datetime import datetime
-from database.operations import init_db, insert_detection
+from connection.database.operations import init_db, insert_detection
 from detection.model import load_yolo_model, process_frame
 from schemas.validation import TespitVerisi
+from connection.connection_rabbitmq import get_rabbitmq_channel, QUEUE_NAME
 import pika
 
 
@@ -48,14 +49,20 @@ if is_running and cap is not None:
     last_saved = {}
     st.success("Sistem modüler yapıda çalışıyor. Takip başladı...")
 
+    connection, channel = get_rabbitmq_channel()
+
+    if channel is None:
+        st.error("RabbitMQ'ya bağlanılamadı! Lütfen Docker'ı kontrol edin.")
+        is_running = False
+    else:
+        st.success("Sistem hazır. RabbitMQ'ya bağlanıldı, takip başladı...")
+
     while is_running:
         success, frame = cap.read()
         if not success:
             break
 
-        # Görüntüyü işlemesi için yazdığımız fonksiyona gönderiyoruz
         annotated_frame, detected_this_frame = process_frame(model, frame)
-
         su_an = datetime.now()
 
         # Tespit edilen nesneleri veritabanı modülüne gönderiyoruz
@@ -68,9 +75,14 @@ if is_running and cap is not None:
                     nesne_adi=nesne,
                     tespit_zamani=su_an
                 )
+                mesaj_json = dogrulanmis_veri.model_dump_json()
 
-                # 2. Doğrulanmış modeli veritabanı fonksiyonuna gönder
-                insert_detection(dogrulanmis_veri)
+                channel.basic_publish(
+                    exchange='',
+                    routing_key=QUEUE_NAME,
+                    body=mesaj_json,
+                    properties=pika.BasicProperties(delivery_mode=2)
+                )
 
                 last_saved[nesne] = su_an
 
