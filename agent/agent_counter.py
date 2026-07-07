@@ -1,6 +1,10 @@
 import pika
 from schemas.validation import TespitVerisi
 from connection.connection_rabbitmq import get_rabbitmq_channel, EXCHANGE_NAME
+from connection.connection_redis import get_redis_client
+import json
+
+redis_client = get_redis_client()
 
 istatistikler = {}
 
@@ -17,6 +21,9 @@ def isleme_fonksiyonu(ch, method, properties, body):
             istatistikler[nesne] = 1
 
         print(f"📊 [İSTATİSTİK] Güncel Durum: {istatistikler}")
+
+        if redis_client:
+            redis_client.set("agent_status_counter", json.dumps(istatistikler))
 
         ch.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as e:

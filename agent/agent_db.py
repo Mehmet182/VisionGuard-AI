@@ -2,6 +2,9 @@ import pika
 from schemas.validation import TespitVerisi
 from connection.database.operations import insert_detection
 from connection.connection_rabbitmq import get_rabbitmq_channel, EXCHANGE_NAME
+from connection.connection_redis import get_redis_client
+
+redis_client = get_redis_client()
 
 
 def isleme_fonksiyonu(ch, method, properties, body):
@@ -11,7 +14,12 @@ def isleme_fonksiyonu(ch, method, properties, body):
 
         # Veritabanına kaydet
         insert_detection(gelen_veri)
-        print(f"💾 [DB AJANI] Veritabanına kaydedildi: {gelen_veri.nesne_adi}")
+        saat = gelen_veri.tespit_zamani.strftime('%H:%M:%S')
+        mesaj = f"💾 Son Kayıt: {gelen_veri.nesne_adi.upper()} ({saat})"
+        print(f"[DB AJANI] {mesaj}")
+
+        if redis_client:
+            redis_client.set("agent_status_db", mesaj)
 
         ch.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as e:

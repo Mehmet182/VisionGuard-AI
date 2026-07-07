@@ -8,6 +8,7 @@ from schemas.validation import TespitVerisi
 from connection.connection_rabbitmq import get_rabbitmq_channel, QUEUE_NAME , EXCHANGE_NAME
 import pika
 from connection.connection_redis import get_redis_client
+import json
 
 
 st.title("YOLOv26 + PostgreSQL Modüler Takip Sistemi")
@@ -64,6 +65,21 @@ if is_running and cap is not None:
     if is_running:
         st.success("Sistem hazır. RabbitMQ ve Redis devrede, takip başladı...")
 
+    st.markdown("---")
+    st.markdown("### 🕵️‍♂️ Canlı Ajan Panosu (Microservices Dashboard)")
+
+    col1, col2 = st.columns(2)
+    kutu_vip = col1.empty()
+    kutu_db = col2.empty()
+
+    st.markdown("<br>", unsafe_allow_html=True)  # Satırlar arasına ufak bir boşluk
+
+    col3, col4 = st.columns(2)
+    kutu_gece = col3.empty()
+    kutu_istatistik = col4.empty()
+
+    st.markdown("---")
+
     # 3. Ana Döngü
     while is_running:
         success, frame = cap.read()
@@ -84,15 +100,15 @@ if is_running and cap is not None:
                 )
                 mesaj_json = dogrulanmis_veri.model_dump_json()
 
-                """
+
                 # RabbitMQ'ya gönder
-                channel.basic_publish(
-                    exchange='',
-                    routing_key=QUEUE_NAME,
-                    body=mesaj_json,
-                    properties=pika.BasicProperties(delivery_mode=2)
-                )
-                """
+                #channel.basic_publish(
+                #    exchange='',
+                #    routing_key=QUEUE_NAME,
+                #    body=mesaj_json,
+                #    properties=pika.BasicProperties(delivery_mode=2)
+                #)
+                
                 channel.basic_publish(
                     exchange=EXCHANGE_NAME,  # Santralin adı
                     routing_key='',  # Fanout (yayın) yapacağımız için boş bırakılır
@@ -107,7 +123,38 @@ if is_running and cap is not None:
         rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
         frame_window.image(rgb_frame, channels="RGB")
 
-    # 4. Temizlik (RabbitMQ bağlantısı da güvenle kapatıldı)
+        # Görüntüyü ekrana bas
+        rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
+        frame_window.image(rgb_frame, channels="RGB")
+
+        # --- CANLI PANO GÜNCELLEMESİ ---
+        if redis_client:
+            # 1. VIP Ajanı
+            vip_data = redis_client.get("agent_status_vip") or "Bekleniyor..."
+            kutu_vip.error(f"🎯 **VIP Ajanı**\n\n{vip_data}")
+
+            # 2. DB Ajanı
+            db_data = redis_client.get("agent_status_db") or "Bekleniyor..."
+            kutu_db.success(f"💾 **DB Ajanı**\n\n{db_data}")
+
+            # 3. Gece Bekçisi Ajanı
+            night_data = redis_client.get("agent_status_night") or "Bekleniyor..."
+            kutu_gece.info(f"🦉 **Gece Bekçisi**\n\n{night_data}")
+
+            # 4. İstatistik Ajanı (JSON'dan okuma)
+            counter_data = redis_client.get("agent_status_counter")
+            if counter_data:
+
+                try:
+                    stats = json.loads(counter_data)
+                    stats_str = "\n".join([f"- {k.capitalize()}: **{v}**" for k, v in stats.items()])
+                    kutu_istatistik.warning(f"📊 **İstatistik Ajanı**\n\n{stats_str}")
+                except:
+                    kutu_istatistik.warning("📊 **İstatistik Ajanı**\n\nVeri okunamadı.")
+
+            else:
+                kutu_istatistik.warning("📊 **İstatistik Ajanı**\n\nBekleniyor...")
+
     cap.release()
     if connection and connection.is_open:
         connection.close()

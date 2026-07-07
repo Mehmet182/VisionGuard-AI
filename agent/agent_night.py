@@ -2,7 +2,9 @@ import pika
 from datetime import datetime
 from schemas.validation import TespitVerisi
 from connection.connection_rabbitmq import get_rabbitmq_channel, EXCHANGE_NAME
+from connection.connection_redis import get_redis_client
 
+redis_client = get_redis_client()
 
 def isleme_fonksiyonu(ch, method, properties, body):
     try:
@@ -10,15 +12,17 @@ def isleme_fonksiyonu(ch, method, properties, body):
         gelen_veri = TespitVerisi.model_validate_json(mesaj_json)
 
         tespit_saati = gelen_veri.tespit_zamani.time()
+        saat_str = tespit_saati.strftime('%H:%M:%S')
 
-        # Şartımız: Saat 22:00'den büyük veya 06:00'dan küçük mü?
         if tespit_saati.hour >= 22 or tespit_saati.hour < 6:
-            print(
-                f"🚨 [GECE BEKÇİSİ] UYARI! Mesai dışı hareket tespit edildi: {gelen_veri.nesne_adi} ({tespit_saati.strftime('%H:%M:%S')})")
+            mesaj = f"🚨 UYARI! Mesai dışı hareket: {gelen_veri.nesne_adi} ({saat_str})"
+            print(f"[GECE BEKÇİSİ] {mesaj}")
         else:
-            print(
-                f"😴 [GECE BEKÇİSİ] Gündüz saati ({tespit_saati.strftime('%H:%M:%S')}). Her şey yolunda, uyumaya devam.")
+            mesaj = f"😴 Gündüz saati ({saat_str}). Her şey yolunda."
+            print(f"[GECE BEKÇİSİ] {mesaj}")
 
+        if redis_client:
+            redis_client.set("agent_status_night", mesaj)
         ch.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as e:
         print(f"Hata: {e}")
