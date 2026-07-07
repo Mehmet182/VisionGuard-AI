@@ -7,6 +7,7 @@ RABBITMQ_USER = 'admin'
 RABBITMQ_PASS = 'password123'
 QUEUE_NAME = 'alarm_kuyrugu'
 
+EXCHANGE_NAME = 'yolo_santral'
 
 def get_rabbitmq_channel():
     """RabbitMQ bağlantısı kurar, bağlantı ve kanalı döndürür."""
@@ -18,7 +19,8 @@ def get_rabbitmq_channel():
         channel = connection.channel()
 
         # Kuyruğu oluştur (Eğer yoksa yaratır, varsa olanı kullanır)
-        channel.queue_declare(queue=QUEUE_NAME, durable=True)
+        # channel.queue_declare(queue=QUEUE_NAME, durable=True)
+        channel.exchange_declare(exchange=EXCHANGE_NAME, exchange_type='fanout')
 
         return connection, channel
     except Exception as e:

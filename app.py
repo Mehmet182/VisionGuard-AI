@@ -5,7 +5,7 @@ from datetime import datetime
 from connection.database.operations import init_db, insert_detection
 from detection.model import load_yolo_model, process_frame
 from schemas.validation import TespitVerisi
-from connection.connection_rabbitmq import get_rabbitmq_channel, QUEUE_NAME
+from connection.connection_rabbitmq import get_rabbitmq_channel, QUEUE_NAME , EXCHANGE_NAME
 import pika
 from connection.connection_redis import get_redis_client
 
@@ -84,10 +84,18 @@ if is_running and cap is not None:
                 )
                 mesaj_json = dogrulanmis_veri.model_dump_json()
 
+                """
                 # RabbitMQ'ya gönder
                 channel.basic_publish(
                     exchange='',
                     routing_key=QUEUE_NAME,
+                    body=mesaj_json,
+                    properties=pika.BasicProperties(delivery_mode=2)
+                )
+                """
+                channel.basic_publish(
+                    exchange=EXCHANGE_NAME,  # Santralin adı
+                    routing_key='',  # Fanout (yayın) yapacağımız için boş bırakılır
                     body=mesaj_json,
                     properties=pika.BasicProperties(delivery_mode=2)
                 )
