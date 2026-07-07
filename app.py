@@ -5,11 +5,11 @@ from datetime import datetime
 from connection.database.operations import init_db, insert_detection
 from detection.model import load_yolo_model, process_frame
 from schemas.validation import TespitVerisi
-from connection.connection_rabbitmq import get_rabbitmq_channel, QUEUE_NAME , EXCHANGE_NAME
+from connection.connection_rabbitmq import get_rabbitmq_channel, EXCHANGE_NAME
 import pika
 from connection.connection_redis import get_redis_client
 import json
-
+import base64
 
 st.title("YOLOv26 + PostgreSQL Modüler Takip Sistemi")
 
@@ -25,7 +25,6 @@ frame_window = st.empty()
 cap = None
 is_running = False
 
-# 3. Kaynak Seçimi (Aynı kaldı)
 if source == "PC Kamera":
     if st.sidebar.checkbox("Kamerayı Başlat"):
         cap = cv2.VideoCapture(0)
@@ -46,13 +45,12 @@ elif source == "Video Yükle":
             cap = cv2.VideoCapture(tfile.name)
             is_running = True
 
-# 4. Ana Görüntü ve Veritabanı Döngüsü
 if is_running and cap is not None:
     # 1. Bağlantıları al
     connection, channel = get_rabbitmq_channel()
     redis_client = get_redis_client()
 
-    # 2. Bağlantı Kontrolleri (Hatalar düzeltildi ve mesajlar birleştirildi)
+    # 2. Bağlantı Kontrolleri
     if channel is None:
         st.error("RabbitMQ'ya bağlanılamadı! Lütfen Docker'ı kontrol edin.")
         is_running = False
@@ -61,9 +59,12 @@ if is_running and cap is not None:
         st.error("Redis'e bağlanılamadı! Lütfen Docker'ı kontrol edin.")
         is_running = False
 
-        # İki bağlantıdan biri bile koptuysa döngüye girmemesi için son kontrol
     if is_running:
         st.success("Sistem hazır. RabbitMQ ve Redis devrede, takip başladı...")
+
+    # --- ARAYÜZ YER TUTUCULARI ---
+    st.markdown("### 📸 Son Yakalanan Hedef")
+    kutu_resim = st.empty()  # Resim için ayırdığımız çerçeve
 
     st.markdown("---")
     st.markdown("### 🕵️‍♂️ Canlı Ajan Panosu (Microservices Dashboard)")
@@ -72,7 +73,7 @@ if is_running and cap is not None:
     kutu_vip = col1.empty()
     kutu_db = col2.empty()
 
-    st.markdown("<br>", unsafe_allow_html=True)  # Satırlar arasına ufak bir boşluk
+    st.markdown("<br>", unsafe_allow_html=True)
 
     col3, col4 = st.columns(2)
     kutu_gece = col3.empty()
@@ -90,70 +91,63 @@ if is_running and cap is not None:
         su_an = datetime.now()
 
         for nesne in detected_this_frame:
-            # SADECE REDİS MANTIĞI: last_saved tamamen çöpe atıldı!
-            # Eğer bu nesne Redis'te yoksa (yani süresi dolmuşsa veya ilk kez görülüyorsa)
+            # Eğer bu nesne Redis'te yoksa (ilk kez görülüyorsa veya süresi dolmuşsa)
             if not redis_client.exists(nesne):
+                # Resmi Base64 formatına çevir
+                _, buffer = cv2.imencode('.jpg', annotated_frame)
+                resim_str = base64.b64encode(buffer).decode('utf-8')
+
                 # Doğrula ve JSON'a çevir
                 dogrulanmis_veri = TespitVerisi(
                     nesne_adi=nesne,
-                    tespit_zamani=su_an
+                    tespit_zamani=su_an,
+                    resim_base64=resim_str
                 )
                 mesaj_json = dogrulanmis_veri.model_dump_json()
 
-
-                # RabbitMQ'ya gönder
-                #channel.basic_publish(
-                #    exchange='',
-                #    routing_key=QUEUE_NAME,
-                #    body=mesaj_json,
-                #    properties=pika.BasicProperties(delivery_mode=2)
-                #)
-                
+                # RabbitMQ Santraline (Fanout) Gönder
                 channel.basic_publish(
-                    exchange=EXCHANGE_NAME,  # Santralin adı
-                    routing_key='',  # Fanout (yayın) yapacağımız için boş bırakılır
+                    exchange=EXCHANGE_NAME,
+                    routing_key='',
                     body=mesaj_json,
                     properties=pika.BasicProperties(delivery_mode=2)
                 )
 
-                # Redis'e süreli (cooldown_seconds kadar) kayıt at
                 redis_client.setex(nesne, cooldown_seconds, "1")
 
-        # Görüntüyü ekrana bas
+        # Görüntüyü ekrana bas (Tekrar eden satır temizlendi)
         rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
         frame_window.image(rgb_frame, channels="RGB")
 
-        # Görüntüyü ekrana bas
-        rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
-        frame_window.image(rgb_frame, channels="RGB")
-
-        # --- CANLI PANO GÜNCELLEMESİ ---
         if redis_client:
-            # 1. VIP Ajanı
             vip_data = redis_client.get("agent_status_vip") or "Bekleniyor..."
             kutu_vip.error(f"🎯 **VIP Ajanı**\n\n{vip_data}")
 
-            # 2. DB Ajanı
             db_data = redis_client.get("agent_status_db") or "Bekleniyor..."
             kutu_db.success(f"💾 **DB Ajanı**\n\n{db_data}")
 
-            # 3. Gece Bekçisi Ajanı
             night_data = redis_client.get("agent_status_night") or "Bekleniyor..."
             kutu_gece.info(f"🦉 **Gece Bekçisi**\n\n{night_data}")
 
-            # 4. İstatistik Ajanı (JSON'dan okuma)
             counter_data = redis_client.get("agent_status_counter")
             if counter_data:
-
                 try:
                     stats = json.loads(counter_data)
                     stats_str = "\n".join([f"- {k.capitalize()}: **{v}**" for k, v in stats.items()])
                     kutu_istatistik.warning(f"📊 **İstatistik Ajanı**\n\n{stats_str}")
                 except:
                     kutu_istatistik.warning("📊 **İstatistik Ajanı**\n\nVeri okunamadı.")
-
             else:
                 kutu_istatistik.warning("📊 **İstatistik Ajanı**\n\nBekleniyor...")
+
+            # 5. Fotoğrafçı Ajan (Resmi Ekrana Basma - EKSİK OLAN KISIM EKLENDİ)
+            resim_data = redis_client.get("agent_status_image_data")
+            if resim_data:
+                try:
+                    resim_bytes = base64.b64decode(resim_data)
+                    kutu_resim.image(resim_bytes, caption="🚨 Yakalanan Son Hedef")
+                except Exception as e:
+                    pass
 
     cap.release()
     if connection and connection.is_open:

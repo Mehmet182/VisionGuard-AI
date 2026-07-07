@@ -16,3 +16,4 @@ Thumbs.db
 # YOLO'nun oluşturabileceği geçici çalışma dosyaları
 runs/
 model/
+yakalanan_kareler/
