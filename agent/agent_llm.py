@@ -27,6 +27,25 @@ def analiz_et(ch, method, properties, body):
 
             if "TEHLİKELİ" in analiz.upper():
                 print("🔥 [ALARM] Güvenlik ihlali tespit edildi! Protokoller başlatıldı.")
+
+                alarm_paketi = {
+                    "nesne_adi": veri.nesne_adi,
+                    "mesaj": analiz,
+                    "resim_base64": veri.resim_base64
+                }
+
+                # Sadece telegram_alerts kuyruğuna gönder (ch değişkeni callback'ten geliyor)
+                ch.basic_publish(
+                    exchange='',
+                    routing_key='telegram_alerts',
+                    body=json.dumps(alarm_paketi),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,  # Mesaj kalıcı olsun
+                    )
+                )
+
+
+
         else:
             redis_client.set("agent_status_brain", f"✅ {veri.nesne_adi} tespit edildi (Normal)")
 

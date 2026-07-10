@@ -14,7 +14,8 @@ ajanlar = [
     "agent_vip.py",
     "agent_counter.py",
     "agent_image.py",
-    "agent_llm.py"
+    "agent_llm.py",
+    "agent_telegram.py"
 ]
 
 islemler = []
