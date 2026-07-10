@@ -10,6 +10,7 @@ import pika
 from connection.connection_redis import get_redis_client
 import json
 import base64
+import time
 
 st.title("YOLOv26 + PostgreSQL Modüler Takip Sistemi")
 
@@ -79,9 +80,13 @@ if is_running and cap is not None:
     kutu_gece = col3.empty()
     kutu_istatistik = col4.empty()
 
+    st.markdown("<br>", unsafe_allow_html=True)
+    kutu_beyin = st.empty()
+
     st.markdown("---")
 
     # 3. Ana Döngü
+    son_guncelleme_zamani = time.time()
     while is_running:
         success, frame = cap.read()
         if not success:
@@ -118,11 +123,15 @@ if is_running and cap is not None:
         # Görüntüyü ekrana bas (Tekrar eden satır temizlendi)
         rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
         frame_window.image(rgb_frame, channels="RGB")
-
+        su_anki_zaman = time.time()
         if redis_client:
+            if redis_client and (su_anki_zaman - son_guncelleme_zamani > 0.5):
+                son_guncelleme_zamani = su_anki_zaman
+
             vip_data = redis_client.get("agent_status_vip") or "Bekleniyor..."
             kutu_vip.error(f"🎯 **VIP Ajanı**\n\n{vip_data}")
 
+            # DB Ajanı
             db_data = redis_client.get("agent_status_db") or "Bekleniyor..."
             kutu_db.success(f"💾 **DB Ajanı**\n\n{db_data}")
 
@@ -149,6 +158,18 @@ if is_running and cap is not None:
                 except Exception as e:
                     pass
 
+                    # 6. Beyin Ajanı (LLM Kararı)
+            brain_data = redis_client.get("agent_status_brain")
+            if brain_data:
+                    # Veri bytes ise stringe çevir, zaten string ise dokunma
+                text_data = brain_data.decode('utf-8') if isinstance(brain_data, bytes) else brain_data
+
+                if "TEHLİKELİ" in text_data.upper():
+                    kutu_beyin.error(f"🧠 **Beyin Ajanı (LLM Analizi)**\n\n{text_data}")
+                else:
+                    kutu_beyin.info(f"🧠 **Beyin Ajanı (LLM Analizi)**\n\n{text_data}")
+            else:
+                kutu_beyin.info("🧠 **Beyin Ajanı (LLM Analizi)**\n\nAnaliz bekleniyor...")
     cap.release()
     if connection and connection.is_open:
         connection.close()
