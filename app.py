@@ -11,6 +11,20 @@ from connection.connection_redis import get_redis_client
 import json
 import base64
 import time
+from collections import deque
+import threading
+import os
+
+# Video Kayıt Hafızası Değişkenleri
+FPS = 30
+GECMIS_SANIYE = 3
+# Kamera son 3 saniyeyi (90 kare) sürekli aklında tutacak:
+frame_buffer = deque(maxlen=FPS * GECMIS_SANIYE)
+
+kayit_yapiliyor = False
+kaydedilecek_kare_sayisi = 0
+kayit_kareleri = []
+hedef_nesne = ""
 
 st.title("YOLOv26 + PostgreSQL Modüler Takip Sistemi")
 
@@ -25,6 +39,82 @@ cooldown_seconds = st.sidebar.slider("Aynı nesneyi kaydetme sıklığı (Saniye
 frame_window = st.empty()
 cap = None
 is_running = False
+
+
+def videoyu_kaydet_ve_gonder(kare_listesi, nesne_ismi, mq_channel):
+    try:
+        os.makedirs("kanitlar", exist_ok=True)
+        dosya_adi = f"kanitlar/video_{nesne_ismi}_{int(time.time())}.mp4"
+
+        # 1. Videoyu oluştur ve kaydet
+        height, width, _ = kare_listesi[0].shape
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter(dosya_adi, fourcc, 30.0, (width, height))
+
+        for k in kare_listesi:
+            out.write(k)
+        out.release()
+
+        # 2. Ollama'nın karar vermesini beklemek için süreyi uzattık (2 yerine 15)
+        print(f"⏳ [KAMERA] {nesne_ismi} için Ollama'nın analizi bekleniyor (15 saniye)...")
+        tehlike_onaylandi = False
+        for _ in range(20):  # 20 döngü x 2 saniye = 40 saniye bekleme hakkı
+            time.sleep(2)
+            brain_data = redis_client.get("agent_status_brain")
+            if brain_data:
+                text_data = brain_data.decode('utf-8') if isinstance(brain_data, bytes) else brain_data
+                if "TEHLİKELİ" in text_data.upper():
+                    tehlike_onaylandi = True
+                    break  # Tehlike onaylandığı an beklemeyi bırak ve aşağı geç!
+
+        if tehlike_onaylandi:
+            # TEHLİKE ONAYLANDI -> Video Ajanına gönder!
+            mesaj = {
+                "video_yolu": dosya_adi,
+                "nesne_adi": nesne_ismi
+            }
+            mq_channel.basic_publish(
+                exchange='',
+                routing_key='video_alerts',
+                body=json.dumps(mesaj),
+                properties=pika.BasicProperties(delivery_mode=2)
+            )
+            print(f"🎬 [KAMERA] TEHLİKE ONAYLANDI! Kanıt videosu Telegram'a fırlatılıyor: {dosya_adi}")
+        else:
+            # GÜVENLİ VEYA ZAMAN AŞIMI -> Videoyu çöpe at
+            print(f"🗑️ [KAMERA] LLM 'Güvenli' buldu veya süre doldu. Video siliniyor: {dosya_adi}")
+            if os.path.exists(dosya_adi):
+                os.remove(dosya_adi)
+
+        # 3. Doğrudan global redis_client'ı kullanıyoruz
+        brain_data = redis_client.get("agent_status_brain")
+
+        if brain_data:
+            # Bytes verisini String'e çevir
+            text_data = brain_data.decode('utf-8') if isinstance(brain_data, bytes) else brain_data
+
+            if "TEHLİKELİ" in text_data.upper():
+                # TEHLİKE ONAYLANDI -> Video Ajanına gönder!
+                mesaj = {
+                    "video_yolu": dosya_adi,
+                    "nesne_adi": nesne_ismi
+                }
+                mq_channel.basic_publish(
+                    exchange='',
+                    routing_key='video_alerts',
+                    body=json.dumps(mesaj),
+                    properties=pika.BasicProperties(delivery_mode=2)
+                )
+                print(f"🎬 [KAMERA] TEHLİKE ONAYLANDI! Kanıt videosu Telegram'a fırlatılıyor: {dosya_adi}")
+            else:
+                # GÜVENLİ -> Videoyu çöpe at, diski doldurma
+                print(f"🗑️ [KAMERA] LLM 'Güvenli' buldu. Gereksiz video siliniyor: {dosya_adi}")
+                if os.path.exists(dosya_adi):
+                    os.remove(dosya_adi)
+
+    except Exception as e:
+        print(f"❌ Video kayıt/kontrol hatası: {e}")
+
 
 if source == "PC Kamera":
     if st.sidebar.checkbox("Kamerayı Başlat"):
@@ -92,6 +182,20 @@ if is_running and cap is not None:
         if not success:
             break
 
+        frame_buffer.append(frame.copy())
+        if kayit_yapiliyor:
+            kayit_kareleri.append(frame.copy())
+            kaydedilecek_kare_sayisi -= 1
+
+            # Gelecek 3 saniye de dolduysa videoyu kaydetmeye yolla!
+            if kaydedilecek_kare_sayisi <= 0:
+                kayit_yapiliyor = False
+                # Kamerayı dondurmamak için Thread (arka plan işçisi) kullanıyoruz
+                threading.Thread(
+                    target=videoyu_kaydet_ve_gonder,
+                    args=(kayit_kareleri, hedef_nesne, channel)
+                ).start()
+
         annotated_frame, detected_this_frame = process_frame(model, frame)
         su_an = datetime.now()
 
@@ -120,28 +224,41 @@ if is_running and cap is not None:
 
                 redis_client.setex(nesne, cooldown_seconds, "1")
 
-        # Görüntüyü ekrana bas (Tekrar eden satır temizlendi)
+                # DOĞRU YER: Video kaydını sadece yeni bir nesne bulunduğunda tetikle!
+                if not kayit_yapiliyor:
+                    kayit_yapiliyor = True
+                    kaydedilecek_kare_sayisi = FPS * 3  # Gelecek 3 saniyeyi (90 kare) daha kaydet
+                    kayit_kareleri = list(frame_buffer)  # Geçmiş 3 saniyeyi hafızadan al
+                    hedef_nesne = nesne  # Yakalanan nesnenin adını kaydet
+
+        # Görüntüyü ekrana bas
         rgb_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
         frame_window.image(rgb_frame, channels="RGB")
+
         su_anki_zaman = time.time()
-        if redis_client:
-            if redis_client and (su_anki_zaman - son_guncelleme_zamani > 0.5):
-                son_guncelleme_zamani = su_anki_zaman
+
+        # Arayüz güncellemeleri (Saniyede 2 kez güncellenir)
+        if redis_client and (su_anki_zaman - son_guncelleme_zamani > 0.5):
+            son_guncelleme_zamani = su_anki_zaman
 
             vip_data = redis_client.get("agent_status_vip") or "Bekleniyor..."
-            kutu_vip.error(f"🎯 **VIP Ajanı**\n\n{vip_data}")
+            vip_text = vip_data.decode('utf-8') if isinstance(vip_data, bytes) else vip_data
+            kutu_vip.error(f"🎯 **VIP Ajanı**\n\n{vip_text}")
 
             # DB Ajanı
             db_data = redis_client.get("agent_status_db") or "Bekleniyor..."
-            kutu_db.success(f"💾 **DB Ajanı**\n\n{db_data}")
+            db_text = db_data.decode('utf-8') if isinstance(db_data, bytes) else db_data
+            kutu_db.success(f"💾 **DB Ajanı**\n\n{db_text}")
 
             night_data = redis_client.get("agent_status_night") or "Bekleniyor..."
-            kutu_gece.info(f"🦉 **Gece Bekçisi**\n\n{night_data}")
+            night_text = night_data.decode('utf-8') if isinstance(night_data, bytes) else night_data
+            kutu_gece.info(f"🦉 **Gece Bekçisi**\n\n{night_text}")
 
             counter_data = redis_client.get("agent_status_counter")
             if counter_data:
                 try:
-                    stats = json.loads(counter_data)
+                    counter_text = counter_data.decode('utf-8') if isinstance(counter_data, bytes) else counter_data
+                    stats = json.loads(counter_text)
                     stats_str = "\n".join([f"- {k.capitalize()}: **{v}**" for k, v in stats.items()])
                     kutu_istatistik.warning(f"📊 **İstatistik Ajanı**\n\n{stats_str}")
                 except:
@@ -149,7 +266,7 @@ if is_running and cap is not None:
             else:
                 kutu_istatistik.warning("📊 **İstatistik Ajanı**\n\nBekleniyor...")
 
-            # 5. Fotoğrafçı Ajan (Resmi Ekrana Basma - EKSİK OLAN KISIM EKLENDİ)
+            # 5. Fotoğrafçı Ajan (Resmi Ekrana Basma)
             resim_data = redis_client.get("agent_status_image_data")
             if resim_data:
                 try:
@@ -158,18 +275,17 @@ if is_running and cap is not None:
                 except Exception as e:
                     pass
 
-                    # 6. Beyin Ajanı (LLM Kararı)
+            # 6. Beyin Ajanı (LLM Kararı)
             brain_data = redis_client.get("agent_status_brain")
             if brain_data:
-                    # Veri bytes ise stringe çevir, zaten string ise dokunma
                 text_data = brain_data.decode('utf-8') if isinstance(brain_data, bytes) else brain_data
-
                 if "TEHLİKELİ" in text_data.upper():
                     kutu_beyin.error(f"🧠 **Beyin Ajanı (LLM Analizi)**\n\n{text_data}")
                 else:
                     kutu_beyin.info(f"🧠 **Beyin Ajanı (LLM Analizi)**\n\n{text_data}")
             else:
                 kutu_beyin.info("🧠 **Beyin Ajanı (LLM Analizi)**\n\nAnaliz bekleniyor...")
+
     cap.release()
     if connection and connection.is_open:
         connection.close()
