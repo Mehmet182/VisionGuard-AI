@@ -14,6 +14,7 @@ import time
 from collections import deque
 import threading
 import os
+from prometheus_client import Counter, start_http_server
 
 # Video Kayıt Hafızası Değişkenleri
 FPS = 30
@@ -30,6 +31,18 @@ st.title("YOLOv26 + PostgreSQL Modüler Takip Sistemi")
 
 init_db()
 model = load_yolo_model()
+
+@st.cache_resource
+def baslat_prometheus_sayaci():
+    try:
+        start_http_server(8000)
+    except Exception:
+        pass # Port zaten açıksa umursama
+
+    # Sayacı sadece bir kez oluşturup hafızaya alır
+    return Counter('tespit_edilen_toplam_nesne', 'Yakalanan toplam nesne sayısı', ['nesne_turu'])
+# Fonksiyonu çağır ve sayacı al
+TESPIT_SAYACI = baslat_prometheus_sayaci()
 
 # 2. Arayüz ve Menü Ayarları
 st.sidebar.title("Görüntü Ayarları")
@@ -221,6 +234,11 @@ if is_running and cap is not None:
                     body=mesaj_json,
                     properties=pika.BasicProperties(delivery_mode=2)
                 )
+
+                # İŞTE GRAFANA'YA ETİKETİ GÖNDERDİĞİMİZ TEK SATIR
+                TESPIT_SAYACI.labels(nesne_turu=nesne).inc()
+
+                redis_client.setex(nesne, cooldown_seconds, "1")
 
                 redis_client.setex(nesne, cooldown_seconds, "1")
 
