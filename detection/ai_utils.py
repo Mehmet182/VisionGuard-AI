@@ -8,8 +8,8 @@ async def run_ai_analysis(user_query):
     """MCP üzerinden verileri çekip LLM'e analiz ettiren ana fonksiyon."""
     llm = LLMManager()
     server_params = StdioServerParameters(
-        command="C:/PythonProject/.venv/Scripts/python.exe",
-        args=["C:/PythonProject/mcp_server.py"]
+        command="python",
+        args=["mcp_server.py"]
     )
 
     async with stdio_client(server_params) as (read, write):

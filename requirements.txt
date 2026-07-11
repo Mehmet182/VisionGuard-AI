@@ -1,0 +1,12 @@
+opencv-python-headless
+ultralytics
+psycopg2-binary
+pika
+streamlit
+mcp
+requests
+prometheus-client
+pydantic
+python-dotenv
+redis
+numpy

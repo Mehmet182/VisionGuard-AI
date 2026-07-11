@@ -1,1 +1,10 @@
-pip install ultralytics opencv-python numpy straemlit psycopg2-binary tempfile pika redis creai google-genai prometheus-client mcp
+opencv-python-headless
+ultralytics
+psycopg2-binary
+pika
+streamlit
+mcp
+requests
+prometheus-client
+pydantic
+python-dotenv

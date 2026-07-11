@@ -7,14 +7,18 @@ __pycache__/
 # Sanal ortam (Eğer venv kullanıyorsan)
 venv/
 env/
+.venv/
 .env
 
 # İşletim sistemi kalıntıları
 .DS_Store
 Thumbs.db
 
-# YOLO'nun oluşturabileceği geçici çalışma dosyaları
+# YOLO'nun oluşturabileceği geçici çalışma ve model dosyaları
 runs/
 model/
+*.pt
+*.onnx
+*.engine
 yakalanan_kareler/
 kanitlar/

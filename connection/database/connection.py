@@ -1,20 +1,12 @@
 import psycopg2
-
-# Ayarlar
-DB_HOST = "127.0.0.1"
-DB_PORT = "5433"
-DB_NAME = "alarmSystem"
-DB_USER = "admin"
-DB_PASS = "password123"
+import os
 
 def get_connection():
-    """Diğer dosyalardan çağrıldığında hazır bir DB bağlantısı verir."""
     return psycopg2.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        dbname=DB_NAME,
-        user=DB_USER,
-        password=DB_PASS
+        host=os.getenv("DB_HOST", "localhost"),
+        user=os.getenv("DB_USER", "admin"),
+        password=os.getenv("DB_PASSWORD", "password123"),
+        dbname=os.getenv("DB_NAME", "alarmSystem")
     )
 
 def check_connection():

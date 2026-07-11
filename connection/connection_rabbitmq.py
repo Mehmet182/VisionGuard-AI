@@ -1,10 +1,11 @@
 import pika
+import os
 
 # RabbitMQ Ayarları
-RABBITMQ_HOST = 'localhost'
-RABBITMQ_PORT = 5672
-RABBITMQ_USER = 'admin'
-RABBITMQ_PASS = 'password123'
+RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', 'localhost')
+RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
+RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'admin')
+RABBITMQ_PASS = os.getenv('RABBITMQ_PASS', 'password123')
 QUEUE_NAME = 'alarm_kuyrugu'
 
 EXCHANGE_NAME = 'yolo_santral'
