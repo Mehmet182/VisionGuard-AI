@@ -4,6 +4,7 @@ from schemas.validation import TespitVerisi
 from llm_manager import LLMManager
 from connection.connection_rabbitmq import get_rabbitmq_channel, EXCHANGE_NAME
 from connection.connection_redis import get_redis_client
+import time
 
 llm = LLMManager()
 redis_client = get_redis_client()
@@ -19,11 +20,22 @@ def analiz_et(ch, method, properties, body):
             redis_client.set("agent_status_brain", f"🚨 Şüpheli: {veri.nesne_adi} analiz ediliyor...")
 
             prompt = f"Görüntüde {veri.nesne_adi} tespit edildi. Bu güvenlik açısından bir tehdit oluşturur mu? Yanıtını sadece 'TEHLİKELİ' veya 'GÜVENLİ' şeklinde ver ve kısa bir açıklama ekle."
+
+            baslangic_zamani = time.time()
+
             analiz = llm.generate(prompt, image_base64=veri.resim_base64)
 
-            print(f"🧠 [BEYİN AJANI] LLM Kararı: {analiz}")
+            bitis_zamani = time.time()
+            gecen_sure = round(bitis_zamani - baslangic_zamani, 2)
 
-            redis_client.set("agent_status_brain", f"🧠 Karar: {analiz}")
+            print(f"🧠 [BEYİN AJANI] LLM Kararı: {analiz} (Süre: {gecen_sure} saniye)")
+
+            # Dashboard için süre ve mesajı birleştirip kaydet
+            gosterilecek_mesaj = f"⏱️ **Yanıt Süresi:** {gecen_sure} saniye\n\n🧠 **Karar:** {analiz}"
+            redis_client.set("agent_status_brain", gosterilecek_mesaj)
+
+            # Grafana/Prometheus'un okuması için süreyi saf veri olarak kaydet
+            redis_client.set("metric_llm_response_time", str(gecen_sure))
 
             if "TEHLİKELİ" in analiz.upper():
                 print("🔥 [ALARM] Güvenlik ihlali tespit edildi! Protokoller başlatıldı.")
@@ -43,8 +55,6 @@ def analiz_et(ch, method, properties, body):
                         delivery_mode=2,  # Mesaj kalıcı olsun
                     )
                 )
-
-
 
         else:
             redis_client.set("agent_status_brain", f"✅ {veri.nesne_adi} tespit edildi (Normal)")

@@ -14,10 +14,11 @@ import time
 from collections import deque
 import threading
 import os
-from prometheus_client import Counter, start_http_server
+from prometheus_client import Counter, start_http_server ,Gauge
 from detection.video_utils import record_and_dispatch_evidence ,get_camera_stream
 from detection.tracker import process_detected_objects
 from ui_manager import UIManager
+from metrics_manager import MetricsManager
 
 FPS = 30
 GECMIS_SANIYE = 3
@@ -28,18 +29,11 @@ init_db()
 model = load_yolo_model()
 ui = UIManager()
 
-
-# Prometheus Sayacı
 @st.cache_resource
-def baslat_prometheus_sayaci():
-    try:
-        start_http_server(8000)
-    except:
-        pass
-    return Counter('tespit_edilen_toplam_nesne', 'Yakalanan toplam nesne sayısı', ['nesne_turu'])
+def get_metrics_manager():
+    return MetricsManager(port=8000)
 
-
-TESPIT_SAYACI = baslat_prometheus_sayaci()
+metrics = get_metrics_manager()
 
 # Arayüz ve Kamera Başlatma
 st.sidebar.title("Görüntü Ayarları")
@@ -59,7 +53,6 @@ if is_running:
     if channel and redis_client:
         st.success("Sistem hazır. Takip başladı...")
 
-        # Kamera değişkenleri
         kayit_yapiliyor = False
         kaydedilecek_kare_sayisi = 0
         kayit_kareleri = []
@@ -67,6 +60,7 @@ if is_running:
         son_guncelleme_zamani = time.time()
 
         while is_running:
+            start_loop = time.time()  # FPS hesabı için başlangıç
             success, frame = cap.read()
             if not success: break
 
@@ -80,20 +74,24 @@ if is_running:
                     kayit_yapiliyor = False
                     threading.Thread(
                         target=record_and_dispatch_evidence,
-                        args=(kayit_kareleri, hedef_nesne, channel, redis_client)  # redis_client eklendi!
+                        args=(kayit_kareleri, hedef_nesne, channel, redis_client)
                     ).start()
 
-            # Tespit ve İzleme
+            # Tespit ve İzleme (Artık 'metrics' nesnesini gönderiyoruz)
             annotated_frame, detected_this_frame = process_frame(model, frame)
             kayit_tetiklendi, hedef = process_detected_objects(
                 detected_this_frame, annotated_frame, channel, redis_client,
-                TESPIT_SAYACI, cooldown_seconds
+                metrics, cooldown_seconds  # TESPIT_SAYACI yerine 'metrics' gönderildi
             )
+
             if kayit_tetiklendi:
                 kayit_yapiliyor = True
                 kaydedilecek_kare_sayisi = FPS * 3
                 kayit_kareleri = list(frame_buffer)
                 hedef_nesne = hedef
+
+            # FPS'i hesapla ve metriklere gönder
+            metrics.fps_guncelle(1 / (time.time() - start_loop))
 
             # Ekran güncelleme
             frame_window.image(cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB), channels="RGB")
@@ -102,6 +100,14 @@ if is_running:
             if time.time() - son_guncelleme_zamani > 0.5:
                 son_guncelleme_zamani = time.time()
                 ui.update_dashboard(redis_client)
+
+                llm_sure_data = redis_client.get("metric_llm_response_time")
+                if llm_sure_data:
+                    try:
+                        # Gelen veriyi (bytes) float'a çevirip Grafana'ya gönderiyoruz
+                        metrics.llm_suresi_guncelle(float(llm_sure_data))
+                    except ValueError:
+                        pass
 
         cap.release()
         if connection: connection.close()
